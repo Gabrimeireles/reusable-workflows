@@ -101,6 +101,50 @@ jobs:
         with:
           fetch-depth: 1
 
+      # Every input below is interpolated into a `run:` block further down (including inside the
+      # `ssh <<'ENDSSH'` heredoc, which does NOT protect them: ${{ }} is substituted into the script
+      # TEXT before any shell parses it). This gate is what makes those interpolations safe. The
+      # character classes mirror .github/scripts/validate-config.mjs, which the modern path uses.
+      - name: Validate caller inputs
+        shell: bash
+        env:
+          DEPLOY_ENVIRONMENT: ${{ inputs.deploy_environment }}
+          DEPLOY_PATH: ${{ inputs.deploy_path }}
+          SERVICE_NAME: ${{ inputs.service_name }}
+          COMPOSE_FILE: ${{ inputs.compose_file }}
+          COMPOSE_ENV_FILE: ${{ inputs.compose_env_file }}
+          RUNTIME_ENV_FILENAME: ${{ inputs.runtime_env_filename }}
+          API_IMAGE: ${{ inputs.api_image }}
+          API_TAG: ${{ inputs.api_tag }}
+          HEALTH_URL: ${{ inputs.health_url }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::input $1 is invalid: $2"; exit 1; }
+          check() {
+            local name="$1" value="$2" re="$3" allow_empty="$4"
+            if [ -z "$value" ]; then
+              [ "$allow_empty" = "yes" ] || fail "$name" "must not be empty"
+              return 0
+            fi
+            # Each character class below also excludes a newline, which is what stops a payload
+            # from closing the remote heredoc with its own ENDSSH line: bash's ERE anchors $ at
+            # end-of-string (no REG_NEWLINE), so "v1\nENDSSH" matches no pattern here.
+            [[ "$value" =~ $re ]] || fail "$name" "must match $re"
+          }
+          check deploy_environment "$DEPLOY_ENVIRONMENT"  '^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$'      no
+          check service_name       "$SERVICE_NAME"        '^[a-z][a-z0-9-]{0,31}$'                  no
+          check compose_file       "$COMPOSE_FILE"        '^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$'     no
+          check compose_env_file   "$COMPOSE_ENV_FILE"    '^\.[A-Za-z0-9._-]*[A-Za-z0-9]$'          no
+          check runtime_env_filename "$RUNTIME_ENV_FILENAME" '^\.[A-Za-z0-9._-]*[A-Za-z0-9]$'       no
+          check deploy_path        "$DEPLOY_PATH"         '^/[A-Za-z0-9._/-]{0,255}$'               yes
+          check api_image          "$API_IMAGE"           '^[a-z0-9][a-z0-9._/-]{0,191}$'           yes
+          check api_tag            "$API_TAG"             '^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$'     yes
+          check health_url         "$HEALTH_URL"          '^https?://[A-Za-z0-9._~:/?#@!&()*+,;=%-]{1,255}$' yes
+          for v in "$DEPLOY_PATH" "$COMPOSE_FILE"; do
+            case "$v" in *..*) fail "deploy_path/compose_file" "must not contain '..'";; esac
+          done
+          echo "All caller inputs passed validation."
+
       - name: Connect to Tailscale
         if: ${{ inputs.use_tailscale }}
         uses: tailscale/github-action@780049a30b6ff5c378a9e7b389d15ece7a204888 # v4.1.3
@@ -118,6 +162,7 @@ jobs:
           RUNTIME_ENV_FILE: ${{ secrets.RUNTIME_ENV_FILE }}
           GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
           GHCR_PAT: ${{ secrets.GHCR_PAT }}
+          COMPOSE_FILE: ${{ inputs.compose_file }}
         run: |
           [ -n "$DEPLOY_HOST" ] || { echo "Missing required secret: DEPLOY_HOST"; exit 1; }
           [ -n "$DEPLOY_USER" ] || { echo "Missing required secret: DEPLOY_USER"; exit 1; }
@@ -127,7 +172,7 @@ jobs:
             echo "Missing required secret: GHCR_TOKEN or GHCR_PAT"
             exit 1
           fi
-          [ -f "${{ inputs.compose_file }}" ] || { echo "Missing compose file: ${{ inputs.compose_file }}"; exit 1; }
+          [ -f "$COMPOSE_FILE" ] || { echo "Missing compose file: $COMPOSE_FILE"; exit 1; }
 
       - name: Setup SSH
         uses: webfactory/ssh-agent@e83874834305fe9a4a2997156cb26c5de65a8555 # v0.10.0

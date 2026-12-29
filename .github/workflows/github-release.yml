@@ -43,11 +43,21 @@ jobs:
       - name: Resolve release version
         id: vars
         shell: bash
+        env:
+          RELEASE_VERSION: ${{ inputs.release_version }}
         run: |
-          if [ -n "${{ inputs.release_version }}" ]; then
-            VERSION='${{ inputs.release_version }}'
+          set -euo pipefail
+          if [ -n "$RELEASE_VERSION" ]; then
+            VERSION="$RELEASE_VERSION"
           else
             VERSION=$(node -p "require('./package.json').version")
+          fi
+          # VERSION reaches `git rev-parse "<tag>"`, `git tag -a "<tag>"` and a github-script body as
+          # interpolated text, so an unconstrained value is command execution in a contents:write job.
+          # It is caller-supplied either way: inputs.release_version, or package.json's version field.
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][A-Za-z0-9.-]+)?$ ]]; then
+            echo "::error::release version must be semver (got: $VERSION)"
+            exit 1
           fi
           TAG="v$VERSION"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
