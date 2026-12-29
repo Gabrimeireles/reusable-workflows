@@ -125,8 +125,10 @@ Full contract (every input/secret/output): [`docs/caller-contract.md`](docs/call
   in any shell command or file path; deploy paths must resolve under `/srv/stacks`.
 - Database reset is impossible to trigger from a `push` — it requires `workflow_dispatch` and is
   hard-blocked otherwise, regardless of what a caller passes.
-- Third-party actions outside `actions/*`/`docker/*` are pinned to a commit SHA with a version
-  comment; Dependabot opens update PRs weekly.
+- Every third-party action is pinned to a commit SHA with a version comment, and every container
+  image a workflow declares carries a `@sha256:` digest — `actions/*` and `docker/*` included, which
+  were exempt until constitution 1.2.0. Dependabot opens update PRs weekly;
+  `tests/bats/pinned-actions.bats` refuses a reference that is not pinned.
 
 ## Versioning
 

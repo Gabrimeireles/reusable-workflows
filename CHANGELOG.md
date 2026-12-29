@@ -10,6 +10,26 @@ versioning and tagging policy.
 Still pre-`v1.0.0` — see `specs/002-platform-maturity/` for the full critical analysis (done
 before any code changed, per explicit instruction) and spec/plan/tasks/analysis trail.
 
+### Security
+- The three legacy reusable workflows interpolated caller inputs straight into `run:` blocks, which
+  is a textual substitution performed before any shell parses the script — so a quoted heredoc did
+  not contain it. `docker-deploy-ssh.yml` and `github-release.yml` now validate every caller input
+  against a strict character class before first use, and route values through `env:` where they
+  reach a script or `github-script`. Proven against the payloads that previously executed:
+  `api_tag: v1'; id; echo '` reached the deploy server's shell and exfiltrated `GHCR_PAT` with the
+  job exiting 0; a newline plus `ENDSSH` closed the heredoc and ran on the deploy runner with the
+  ssh-agent loaded; `release_version: 1.0.0$(id)` ran in a job holding `contents: write`. All four
+  consumer configurations pass the gate unchanged. `swagger-pages.yml` is not covered: see issue #14.
+  Behaviour change: `deploy_path` with a trailing slash and `api_image` with a registry port are now
+  refused; no consumer uses either.
+- `github-release.yml` checked tag existence with `git rev-parse`, which resolves a
+  git-describe-shaped value (`v1.2.3-5-g<sha>`) as a revision even in a repository with no tags, so
+  a release could be skipped in silence. It now uses `git show-ref --verify`.
+- Every third-party action is pinned to a commit SHA and every container image a workflow declares
+  to a `@sha256:` digest, `actions/*` and `docker/*` included. This **amends constitution principle
+  XIII** (1.1.0 → 1.2.0), which exempted those two namespaces; the seven references the principle
+  already covered were correctly pinned. `tests/bats/pinned-actions.bats` enforces it.
+
 ### Added
 - `ci-cd.yml`: the new recommended entry point — a build matrix over the config's `images` list
   (adding an image is now a config-only change) with artifact-based fan-in, feeding

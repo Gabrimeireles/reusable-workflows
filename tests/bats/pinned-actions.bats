@@ -1,18 +1,24 @@
 #!/usr/bin/env bats
-# Every third-party action must be pinned by commit SHA, and every container image by digest.
-# A mutable tag (@v4, :latest) means the code that runs in CI — and in four consumer repositories
-# that call these reusable workflows — can change without a commit here.
+# Enforces constitution principle XIII: every `uses:` reference to a third-party action is pinned
+# to a commit SHA with a version comment, and every container image declared in a workflow carries
+# a digest. A mutable tag (@v4, :latest) means the code that runs in CI — and in the four consumer
+# repositories that call these reusable workflows — can change without a commit here.
 #
-# Written with the pins, not after: before this suite existed, 31 of 38 third-party references were
-# on floating major tags while seven were already SHA-pinned, so the repository's own convention
-# was being applied inconsistently and nothing noticed.
+# Written together with the pins it guards. Before them, 31 of 38 `uses:` references ran from a
+# floating major tag; all 31 were in `actions/*` or `docker/*`, which principle XIII exempted until
+# this change amended it (constitution 1.2.0). The seven references the principle already covered
+# were all correctly SHA-pinned, so this suite enforces a rule the repository deliberately widened,
+# not one it was failing to follow.
 #
-# shortcut: the `uses:` cases below match only the form this repository writes — a plain unquoted
-# scalar, one per line. A quoted value, a flow mapping (`- {uses: x@v7}`), `uses :` with a space
-# before the colon, or `docker run alpine:latest` inside a `run:` block passes unseen; measured
-# 2026-12-29, actionlint accepts all four, so nothing else catches them either. The `image:` case
-# does not share this limit: it reads the parsed document, so quoting and flow style are irrelevant
-# there. Upgrade when a real commit here introduces one of those `uses:` forms, not before.
+# shortcut: the two `uses:` cases read lines, so they see only the form this repository writes — a
+# plain unquoted scalar, one per line. Measured 2026-12-29 against actionlint 1.7.7 and yamllint
+# 1.38.0: a quoted value, a flow mapping (`- {uses: x@v7}`) and `docker run alpine:latest` inside a
+# `run:` block pass all three checks unseen, while `uses :` with a space before the colon is caught
+# by yamllint, which the CI runs as its own job. Upgrade when a real commit here introduces one of
+# the three that nothing catches. The container-image case does not share this limit: it reads the
+# parsed document, so quoting and flow style cannot hide anything from it — but it reads workflow
+# files only, so `uses: docker://alpine:latest` inside a composite action, and any `docker run` in a
+# `run:` block, are outside what this file checks at all.
 
 setup() {
   REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)"
@@ -45,7 +51,8 @@ third_party_uses() {
 @test "every SHA-pinned action carries a version comment shaped like a release tag" {
   # `uses: owner/repo@<sha>` with no `# vX.Y.Z` is unreviewable: nobody can tell what was pinned.
   # The shape is required too: this repository carried `# v1` on a commit that is v1.16.0 while the
-  # floating `v1` had moved on to v1.17.1 — a major-shaped comment cannot be compared to anything.
+  # floating `v1` had moved on to v1.17.1. A major-shaped comment tracks wherever that tag now
+  # points, so it stops describing the commit it sits on the first time upstream ships a release.
   # Correctness of the version cannot be checked offline; `gh api` at pin time is what proves it.
   local bad=() line
   while IFS= read -r line; do
@@ -71,7 +78,10 @@ third_party_uses() {
     [ -e "$f" ] || continue
     while read -r img; do
       { [ -z "$img" ] || [ "$img" = "null" ]; } && continue
-      case "$img" in *'${{'*) continue;; esac   # resolved at run time; nothing to check here
+      # An expression is skipped: its value is not in the file. That is a real gap — a tag can be
+      # built at run time (`redis:${{ github.run_id }}`) — and closing it needs the expression's
+      # own source checked, which is not something this file can see.
+      case "$img" in *'${{'*) continue;; esac
       found=$((found + 1))
       [[ "$img" =~ @sha256:[0-9a-f]{64}$ ]] || bad+=("$f: $img")
     done < <(yq eval '[.jobs[].services[].image, .jobs[].container.image, .jobs[].container] | .[] | select(. != null) | select(type == "!!str")' "$f" 2>/dev/null)
