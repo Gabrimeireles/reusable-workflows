@@ -3,9 +3,15 @@
 # A mutable tag (@v4, :latest) means the code that runs in CI — and in four consumer repositories
 # that call these reusable workflows — can change without a commit here.
 #
-# Written with the pins, not after: before this suite existed, 31 of 35 refs were on floating
-# major tags while three third-party actions were already SHA-pinned, so the repository's own
-# convention was being applied inconsistently and nothing noticed.
+# Written with the pins, not after: before this suite existed, 31 of 38 third-party references were
+# on floating major tags while seven were already SHA-pinned, so the repository's own convention
+# was being applied inconsistently and nothing noticed.
+#
+# shortcut: matches the `uses:` and `image:` forms this repository actually writes — plain scalars,
+# one per line, unquoted. A quoted value, a flow mapping (`- {uses: x@v7}`), `uses :` with a space
+# before the colon, or `docker run alpine:latest` inside a `run:` block passes unseen. Upgrade when
+# a real commit here introduces one of those forms, not before: actionlint already rejects several,
+# and a regex arms race against forms nobody writes costs more than it protects.
 
 setup() {
   REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)"
@@ -35,33 +41,47 @@ third_party_uses() {
   [ "${#bad[@]}" -eq 0 ]
 }
 
-@test "every SHA-pinned action carries a version comment, so the pin stays readable" {
+@test "every SHA-pinned action carries a version comment shaped like a release tag" {
   # `uses: owner/repo@<sha>` with no `# vX.Y.Z` is unreviewable: nobody can tell what was pinned.
-  run grep -rhnE '^[[:space:]]*(- )?uses:[[:space:]]*[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}[[:space:]]*$' \
-    "$REPO_ROOT/.github/workflows" "$REPO_ROOT/.github/actions"
-  [ "$status" -ne 0 ]
+  # The shape is required too — `# v1` on a specific commit named a major that had already moved
+  # four minors past it, which is how this repository carried a misleading pin for months.
+  # Correctness of the version cannot be checked offline; `gh api` at pin time is what proves it.
+  local bad=() line
+  while IFS= read -r line; do
+    [[ "$line" =~ \#[[:space:]]*v[0-9]+\.[0-9]+\.[0-9]+([.+-][A-Za-z0-9.+-]+)?[[:space:]]*$ ]] || bad+=("$line")
+  done < <(grep -rhE '^[[:space:]]*(- )?uses:[[:space:]]*[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}' \
+    "$REPO_ROOT/.github/workflows" "$REPO_ROOT/.github/actions")
+  if [ "${#bad[@]}" -gt 0 ]; then
+    printf 'SHA without a vX.Y.Z comment: %s\n' "${bad[@]}" >&2
+  fi
+  [ "${#bad[@]}" -eq 0 ]
+  # Guard: an empty read passes the loop for free. grep's own exit code is not usable here — it
+  # returns 2 when any file is unreadable even though matches were found.
+  [ "$(grep -rhcE '^[[:space:]]*(- )?uses:[[:space:]]*[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}' \
+    "$REPO_ROOT/.github/workflows" "$REPO_ROOT/.github/actions" | paste -sd+ | bc)" -ge 10 ]
 }
 
 @test "no container image runs from a floating tag" {
   # Reads the structure with yq, not a regex over the text: `image:` is also a job output name and
   # a matrix key in this repository, and a grep for it reports both as container images.
   command -v yq >/dev/null 2>&1 || skip "yq required"
-  local found=0 bad=()
-  for f in "$REPO_ROOT"/.github/workflows/*.yml; do
+  local found=0 bad=() img u f
+  for f in "$REPO_ROOT"/.github/workflows/*.yml "$REPO_ROOT"/.github/workflows/*.yaml; do
+    [ -e "$f" ] || continue
     while read -r img; do
-      [ -z "$img" ] || [ "$img" = "null" ] && continue
+      { [ -z "$img" ] || [ "$img" = "null" ]; } && continue
       case "$img" in *'${{'*) continue;; esac   # resolved at run time; nothing to check here
       found=$((found + 1))
-      [[ "$img" == *"@sha256:"* ]] || bad+=("$f: $img")
+      [[ "$img" =~ @sha256:[0-9a-f]{64}$ ]] || bad+=("$f: $img")
     done < <(yq eval '[.jobs[].services[].image, .jobs[].container.image, .jobs[].container] | .[] | select(. != null) | select(type == "!!str")' "$f" 2>/dev/null)
     while read -r u; do
       [ -z "$u" ] && continue
       found=$((found + 1))
-      [[ "$u" == *"@sha256:"* ]] || bad+=("$f: $u")
+      [[ "$u" =~ @sha256:[0-9a-f]{64}$ ]] || bad+=("$f: $u")
     done < <(yq eval '.. | select(has("uses")) | .uses | select(. == "docker://*")' "$f" 2>/dev/null)
   done
   if [ "${#bad[@]}" -gt 0 ]; then
-    printf 'image without a digest: %s\n' "${bad[@]}" >&2
+    printf 'image without a 64-hex digest: %s\n' "${bad[@]}" >&2
   fi
   [ "${#bad[@]}" -eq 0 ]
   # Guard: this repo has at least the actionlint action image and the mongo service. A zero here

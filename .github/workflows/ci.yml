@@ -16,7 +16,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Run actionlint
         # Pinned by digest, not :latest. 1.7.7 is the version this repository was last verified
-        # clean against (scripts/bootstrap.sh suggests the same one for local runs).
+        # clean against locally. scripts/bootstrap.sh pins no version: it points at actionlint's
+        # download script on its main branch, so a local run and this job can differ.
         uses: docker://rhysd/actionlint@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9
         with:
           args: -color
