@@ -7,11 +7,12 @@
 # on floating major tags while seven were already SHA-pinned, so the repository's own convention
 # was being applied inconsistently and nothing noticed.
 #
-# shortcut: matches the `uses:` and `image:` forms this repository actually writes — plain scalars,
-# one per line, unquoted. A quoted value, a flow mapping (`- {uses: x@v7}`), `uses :` with a space
-# before the colon, or `docker run alpine:latest` inside a `run:` block passes unseen. Upgrade when
-# a real commit here introduces one of those forms, not before: actionlint already rejects several,
-# and a regex arms race against forms nobody writes costs more than it protects.
+# shortcut: the `uses:` cases below match only the form this repository writes — a plain unquoted
+# scalar, one per line. A quoted value, a flow mapping (`- {uses: x@v7}`), `uses :` with a space
+# before the colon, or `docker run alpine:latest` inside a `run:` block passes unseen; measured
+# 2026-12-29, actionlint accepts all four, so nothing else catches them either. The `image:` case
+# does not share this limit: it reads the parsed document, so quoting and flow style are irrelevant
+# there. Upgrade when a real commit here introduces one of those `uses:` forms, not before.
 
 setup() {
   REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)"
@@ -43,8 +44,8 @@ third_party_uses() {
 
 @test "every SHA-pinned action carries a version comment shaped like a release tag" {
   # `uses: owner/repo@<sha>` with no `# vX.Y.Z` is unreviewable: nobody can tell what was pinned.
-  # The shape is required too — `# v1` on a specific commit named a major that had already moved
-  # four minors past it, which is how this repository carried a misleading pin for months.
+  # The shape is required too: this repository carried `# v1` on a commit that is v1.16.0 while the
+  # floating `v1` had moved on to v1.17.1 — a major-shaped comment cannot be compared to anything.
   # Correctness of the version cannot be checked offline; `gh api` at pin time is what proves it.
   local bad=() line
   while IFS= read -r line; do
@@ -86,5 +87,7 @@ third_party_uses() {
   [ "${#bad[@]}" -eq 0 ]
   # Guard: this repo has at least the actionlint action image and the mongo service. A zero here
   # means the yq paths stopped matching, and an empty set passes the assertion above for free.
+  # A file yq cannot parse is silent here, by the 2>/dev/null above; measured 2026-12-29, yamllint
+  # exits 1 on the same file, and the CI runs it as its own job, so that case is not unguarded.
   [ "$found" -ge 2 ]
 }
