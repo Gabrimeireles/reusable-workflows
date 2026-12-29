@@ -43,11 +43,25 @@ jobs:
       - name: Resolve release version
         id: vars
         shell: bash
+        env:
+          RELEASE_VERSION: ${{ inputs.release_version }}
         run: |
-          if [ -n "${{ inputs.release_version }}" ]; then
-            VERSION='${{ inputs.release_version }}'
+          set -euo pipefail
+          if [ -n "$RELEASE_VERSION" ]; then
+            VERSION="$RELEASE_VERSION"
           else
             VERSION=$(node -p "require('./package.json').version")
+          fi
+          # VERSION reaches `git rev-parse "<tag>"`, `git tag -a "<tag>"` and a github-script body as
+          # interpolated text, so an unconstrained value is command execution in a contents:write job.
+          # It is caller-supplied either way: inputs.release_version, or package.json's version field.
+          # Prerelease and build metadata are separate optional suffixes and can both be present
+          # (1.2.3-rc.1+build.5). A single ([-+]...)? group rejects that, which is valid semver.
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?(\+[A-Za-z0-9.-]+)?$ ]]; then
+            # Scrubbed: echoing the raw value would let a newline in it emit its own ::workflow
+            # commands into the log before this step fails.
+            echo "::error::release version must be semver (got: ${VERSION//[^A-Za-z0-9.+_-]/?})"
+            exit 1
           fi
           TAG="v$VERSION"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
@@ -56,8 +70,15 @@ jobs:
       - name: Check if tag exists
         id: exists
         shell: bash
+        env:
+          TAG: ${{ steps.vars.outputs.tag }}
         run: |
-          if git rev-parse "${{ steps.vars.outputs.tag }}" >/dev/null 2>&1; then
+          set -euo pipefail
+          # show-ref, not rev-parse: `rev-parse --verify refs/tags/$TAG` still resolves a
+          # git-describe-shaped value (v1.2.3-5-g<sha>) to the commit it names, and returns 0 in a
+          # repository with no tags at all. That reported exists=true for a tag that does not exist
+          # and silently skipped the release. show-ref only ever looks the ref itself up.
+          if git show-ref --verify --quiet "refs/tags/$TAG"; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
@@ -66,19 +87,25 @@ jobs:
       - name: Create tag
         if: steps.exists.outputs.exists != 'true'
         shell: bash
+        env:
+          TAG: ${{ steps.vars.outputs.tag }}
         run: |
+          set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a "${{ steps.vars.outputs.tag }}" -m "Release ${{ steps.vars.outputs.tag }}"
-          git push origin "${{ steps.vars.outputs.tag }}"
+          # `--` so a tag name can never be read as an option, whatever the gate let through.
+          git tag -a "$TAG" -m "Release $TAG" --
+          git push origin -- "$TAG"
 
       - name: Create GitHub Release
         if: steps.exists.outputs.exists != 'true'
         id: create_release
         uses: actions/github-script@v9
+        env:
+          TAG: ${{ steps.vars.outputs.tag }}
         with:
           script: |
-            const tag = '${{ steps.vars.outputs.tag }}';
+            const tag = process.env.TAG;
             const release = await github.rest.repos.createRelease({
               owner: context.repo.owner,
               repo: context.repo.repo,
@@ -94,9 +121,11 @@ jobs:
         if: steps.exists.outputs.exists == 'true'
         id: existing_release
         uses: actions/github-script@v9
+        env:
+          TAG: ${{ steps.vars.outputs.tag }}
         with:
           script: |
-            const tag = '${{ steps.vars.outputs.tag }}';
+            const tag = process.env.TAG;
             const release = await github.rest.repos.getReleaseByTag({
               owner: context.repo.owner,
               repo: context.repo.repo,
@@ -106,15 +135,20 @@ jobs:
 
       - name: Summary
         shell: bash
+        env:
+          TAG: ${{ steps.vars.outputs.tag }}
+          VERSION: ${{ steps.vars.outputs.version }}
+          CREATED_URL: ${{ steps.create_release.outputs.url }}
+          EXISTING_URL: ${{ steps.existing_release.outputs.url }}
         run: |
-          URL='${{ steps.create_release.outputs.url }}'
+          URL="$CREATED_URL"
           if [ -z "$URL" ]; then
-            URL='${{ steps.existing_release.outputs.url }}'
+            URL="$EXISTING_URL"
           fi
           {
             echo "## Release"
-            echo "- Version: ${{ steps.vars.outputs.version }}"
-            echo "- Tag: ${{ steps.vars.outputs.tag }}"
+            echo "- Version: $VERSION"
+            echo "- Tag: $TAG"
             echo "- URL: $URL"
           } >> "$GITHUB_STEP_SUMMARY"
 
