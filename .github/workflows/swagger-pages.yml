@@ -46,19 +46,24 @@ jobs:
 
     services:
       mongo:
-        image: mongo:7
+        # Pinned by digest: a floating tag here means the service container can change under a
+        # workflow that is otherwise fully pinned. Measured 2026-12-29, this digest is what the
+        # `7.0` tag points to; the `7` in the value is the major only, kept because Docker accepts
+        # `name:tag@digest` and the digest is what decides.
+        # Dependabot does not read a `services:` image: bump this by hand at release time.
+        image: mongo:7@sha256:2e7d41a1f44c2298ee549ab9be485f1e09fc80864b39d55b2a738d7bd8651208
         ports:
           - 27017:27017
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
           ref: ${{ inputs.ref != '' && inputs.ref || github.ref }}
 
       - name: Setup Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ inputs.node_version }}
           cache: npm
@@ -104,7 +109,7 @@ jobs:
 
       - name: Upload Swagger artifact
         if: ${{ !inputs.publish_pages }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: swagger-docs
           path: ${{ inputs.swagger_output_dir }}
@@ -112,11 +117,11 @@ jobs:
 
       - name: Configure Pages
         if: ${{ inputs.publish_pages }}
-        uses: actions/configure-pages@v6
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
 
       - name: Upload Pages artifact
         if: ${{ inputs.publish_pages }}
-        uses: actions/upload-pages-artifact@v5
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: ${{ inputs.swagger_output_dir }}
 
@@ -132,4 +137,4 @@ jobs:
     steps:
       - name: Deploy
         id: deploy
-        uses: actions/deploy-pages@v5
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

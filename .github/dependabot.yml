@@ -1,7 +1,12 @@
 version: 2
 updates:
   - package-ecosystem: "github-actions"
-    directory: "/"
+    # `directory: "/"` covers .github/workflows and a root action.yml only, so the SHA pins in
+    # .github/actions/*/action.yml were never updated — zero Dependabot commits ever touched them.
+    # A SHA pin nothing updates is worse than the floating tag it replaced: it freezes, silently.
+    directories:
+      - "/"
+      - "/.github/actions/*"
     schedule:
       interval: "weekly"
     groups:

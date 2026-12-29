@@ -1,5 +1,21 @@
 <!--
-Sync Impact Report
+Sync Impact Report (2.0.0, 2026-12-29)
+- Version change: 1.1.0 -> 2.0.0
+- Modified principles: XIII. Pin External Actions — the `actions/*` and `docker/*` exemption is
+  removed, container images now require a digest, and the Dependabot requirement is scoped to the
+  pins Dependabot can actually reach. MAJOR, not MINOR: `actions/checkout@v7` satisfied XIII under
+  1.1.0 and violates it under 2.0.0, which is this section's own "redefined in a way that is
+  backward-incompatible with prior guidance". `specs/002-platform-maturity/plan.md:39` shows the old
+  wording being applied as intended: new `actions/upload-artifact`/`download-artifact` steps passed
+  the XIII check on the grounds that they "use `actions/*` namespace (exempt)".
+- No caller migration note: the principle governs this repository's own workflow files and changes
+  no input, secret or output a caller depends on. The incompatibility is with prior guidance, not
+  with any caller.
+- Enforcement added: tests/bats/pinned-actions.bats (job `bats-tests`), seen refusing 12 broken
+  cases on 2026-12-29.
+- Templates/docs requiring no change: the principle is enforced by a test, not by a template.
+
+Previous report
 - Version change: 1.0.0 -> 1.1.0
 - Modified principles: none redefined
 - Added principles: XVI. Extensibility Lives in Data and Scripts, Not Dynamic Workflow Syntax;
@@ -111,10 +127,25 @@ under `docs/` (at minimum `docs/caller-contract.md`). A PR that changes behavior
 documentation update is incomplete, not "documentation follow-up."
 
 ### XIII. Pin External Actions
-Every `uses:` step referencing an action outside the `actions/*` and `docker/*`
-(GitHub/Docker-official) namespaces MUST be pinned to a full commit SHA, with a trailing
-comment noting the human-readable version (e.g. `# v4.1.0`). Dependabot MUST be configured to
-open update PRs for these pins on a schedule.
+Every `uses:` step referencing a third-party action MUST be pinned to a full commit SHA, with a
+trailing comment noting the human-readable version (e.g. `# v4.1.0`). Every container image a
+workflow declares — a job `container:`, a `services:` image, or `uses: docker://…` — MUST carry a
+`@sha256:` digest.
+
+Dependabot MUST be configured to cover every pin it can reach: `.github/workflows` and every
+`action.yml` under `.github/actions`, via `directories`, since `directory: "/"` reaches only the
+first and a root `action.yml`. It cannot reach a `docker://` reference or a `services:` image, so
+those two MUST carry the version in the comment or value and be checked by hand at release time —
+a pin nothing updates freezes, which is worse than the floating tag it replaced.
+
+The `actions/*` and `docker/*` namespaces were exempt until 2.0.0. The exemption treated
+first-party ownership as the thing that makes a reference safe, but what a `uses:` resolves to is
+decided by a mutable tag in a repository this one does not control, whoever owns it; a moved major
+tag changes what runs here and in every consumer pinned to these reusable workflows, with no commit
+in this repository to review. Being GitHub's or Docker's narrows who could move the tag, not what
+moving it would do.
+
+Enforced by `tests/bats/pinned-actions.bats`, whose limits are stated in that file.
 
 ### XIV. Least-Privilege Permissions
 Every workflow MUST declare a top-level `permissions:` block scoped to only what its jobs need
@@ -202,4 +233,4 @@ short "Constitution check" note confirming which principles were considered and 
 violated; if one must be knowingly bent for a real constraint, the PR MUST say so explicitly and
 why, rather than silently deviating.
 
-**Version**: 1.1.0 | **Ratified**: 2026-08-01 | **Last Amended**: 2026-08-02
+**Version**: 2.0.0 | **Ratified**: 2026-08-01 | **Last Amended**: 2026-12-29
