@@ -6,9 +6,11 @@
 #
 # Written together with the pins it guards. Before them, 31 of 38 `uses:` references ran from a
 # floating major tag; all 31 were in `actions/*` or `docker/*`, which principle XIII exempted until
-# this change amended it (constitution 1.2.0). The seven references the principle already covered
-# were all correctly SHA-pinned, so this suite enforces a rule the repository deliberately widened,
-# not one it was failing to follow.
+# this change amended it (constitution 2.0.0). The seven references the principle already covered
+# all carried a SHA, so the pinning half was being followed; the comment half was not — four named a
+# major (`# v1` on a v1.16.0 commit, `# v4` on a v4.1.2 one) where XIII already asked for the
+# version. So this suite enforces a rule the repository widened, and a part of it that was quietly
+# slipping.
 #
 # shortcut: the two `uses:` cases read lines, so they see only the form this repository writes — a
 # plain unquoted scalar, one per line. Measured 2026-12-29 against actionlint 1.7.7 and yamllint

@@ -13,22 +13,33 @@ before any code changed, per explicit instruction) and spec/plan/tasks/analysis 
 ### Security
 - The three legacy reusable workflows interpolated caller inputs straight into `run:` blocks, which
   is a textual substitution performed before any shell parses the script — so a quoted heredoc did
-  not contain it. `docker-deploy-ssh.yml` and `github-release.yml` now validate every caller input
-  against a strict character class before first use, and route values through `env:` where they
-  reach a script or `github-script`. Proven against the payloads that previously executed:
-  `api_tag: v1'; id; echo '` reached the deploy server's shell and exfiltrated `GHCR_PAT` with the
-  job exiting 0; a newline plus `ENDSSH` closed the heredoc and ran on the deploy runner with the
+  not contain it. `docker-deploy-ssh.yml` now validates nine string inputs against strict character
+  classes before first use; `github-release.yml` validates the version and routes the tag through
+  `env:`. Proven against payloads that previously executed with the job exiting 0:
+  `api_tag: v1'; echo "$GHCR_AUTH_TOKEN" > leak; echo '` wrote the token to a file on the deploy
+  server; a newline plus `ENDSSH` closed the heredoc and ran on the deploy runner with the
   ssh-agent loaded; `release_version: 1.0.0$(id)` ran in a job holding `contents: write`. All four
-  consumer configurations pass the gate unchanged. `swagger-pages.yml` is not covered: see issue #14.
-  Behaviour change: `deploy_path` with a trailing slash and `api_image` with a registry port are now
-  refused; no consumer uses either.
+  consumer configurations pass unchanged. Behaviour change: `deploy_path` with a trailing slash and
+  `api_image` with a registry port are now refused; no consumer uses either.
+  **The gate is the only protection, and these workflows were not rewritten**: 20 `${{ inputs.* }}`
+  interpolations remain inside `docker-deploy-ssh.yml`'s `run:` blocks, the remote heredoc included,
+  and `${{ inputs.prerelease }}` still reaches a `github-script`. Inputs outside the nine — the two
+  health-check numbers and the booleans — are not gated. `swagger-pages.yml` is not covered at all:
+  issue #14.
 - `github-release.yml` checked tag existence with `git rev-parse`, which resolves a
   git-describe-shaped value (`v1.2.3-5-g<sha>`) as a revision even in a repository with no tags, so
   a release could be skipped in silence. It now uses `git show-ref --verify`.
 - Every third-party action is pinned to a commit SHA and every container image a workflow declares
   to a `@sha256:` digest, `actions/*` and `docker/*` included. This **amends constitution principle
-  XIII** (1.1.0 → 1.2.0), which exempted those two namespaces; the seven references the principle
-  already covered were correctly pinned. `tests/bats/pinned-actions.bats` enforces it.
+  XIII** (1.1.0 → 2.0.0), which exempted those two namespaces. Of the seven references the principle
+  already covered, all seven carried a SHA but four carried a comment naming a major rather than the
+  version of that commit (`# v1` on v1.16.0 ×3, `# v4` on v4.1.2), which the principle already
+  required; those are corrected too. `tests/bats/pinned-actions.bats` enforces the rule, within the
+  limits stated in that file.
+- `dependabot.yml` now lists `/.github/actions/*` alongside `/`. With `directory: "/"` Dependabot
+  reaches `.github/workflows` and a root `action.yml` only, so the SHA pins inside the composite
+  actions had never received an update PR — zero Dependabot commits had touched them. It still
+  cannot reach the `docker://` digest or the `services:` image; those are manual.
 
 ### Added
 - `ci-cd.yml`: the new recommended entry point — a build matrix over the config's `images` list
