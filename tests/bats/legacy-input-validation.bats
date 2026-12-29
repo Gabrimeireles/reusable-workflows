@@ -292,13 +292,24 @@ run_exists() {
   # `git rev-parse --verify refs/tags/v1.2.3-5-g<sha>` returns 0 in a repo with ZERO tags, because
   # git resolves the -g<sha> suffix as a describe expression. That reported exists=true and
   # skipped the release. Only `git show-ref --verify` looks the ref itself up.
+  #
+  # The sha MUST come from the same repository the step runs in. An earlier version built a second
+  # throwaway repo to read a sha from; the two commits only share a sha when they land in the same
+  # second, so the payload stopped resolving whenever the clock ticked between them and the test
+  # went green against the broken step. Measured: 3 of 100 runs passed with the bug present.
   REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)"
   command -v yq >/dev/null 2>&1 || skip "yq required"
-  local d sha; d="$(mktemp -d)"
-  sha="$(cd "$d" && git init -q . && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m init && git rev-parse --short HEAD)"
+  local step out d; step="$(exists_step)"
+  d="$(mktemp -d)"
+  out="$(
+    cd "$d" || exit 1
+    git init -q .
+    git -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
+    GITHUB_OUTPUT="$d/out" TAG="v1.2.3-5-g$(git rev-parse --short HEAD)" bash -c "$step" >/dev/null 2>&1
+    cat "$d/out"
+  )"
   rm -rf "$d"
-  run run_exists "v1.2.3-5-g$sha"
-  [ "$output" = "exists=false" ]
+  [ "$out" = "exists=false" ]
 }
 
 @test "gate: a path input naming a directory is refused (chmod 600 '.' would lock the deploy dir)" {
