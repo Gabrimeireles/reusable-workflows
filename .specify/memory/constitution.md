@@ -5,8 +5,9 @@ Sync Impact Report (2.0.0, 2026-12-29)
   removed, container images now require a digest, and the Dependabot requirement is scoped to the
   pins Dependabot can actually reach. MAJOR, not MINOR: `actions/checkout@v7` satisfied XIII under
   1.1.0 and violates it under 2.0.0, which is this section's own "redefined in a way that is
-  backward-incompatible with prior guidance". `specs/002-platform-maturity/plan.md:39` recorded that
-  exact reference as "namespace (exempt), PASS" under the old wording.
+  backward-incompatible with prior guidance". `specs/002-platform-maturity/plan.md:39` shows the old
+  wording being applied as intended: new `actions/upload-artifact`/`download-artifact` steps passed
+  the XIII check on the grounds that they "use `actions/*` namespace (exempt)".
 - No caller migration note: the principle governs this repository's own workflow files and changes
   no input, secret or output a caller depends on. The incompatibility is with prior guidance, not
   with any caller.
