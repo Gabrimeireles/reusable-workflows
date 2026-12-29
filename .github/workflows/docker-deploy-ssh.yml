@@ -145,7 +145,14 @@ jobs:
           check api_tag            "$API_TAG"             '^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$'     no
           check health_url         "$HEALTH_URL"          '^https?://[A-Za-z0-9._~:/?#@!&()*+,;=%-]{1,255}$' yes
           for v in "$DEPLOY_PATH" "$COMPOSE_FILE" "$COMPOSE_ENV_FILE" "$RUNTIME_ENV_FILENAME"; do
-            case "$v" in *..*) fail "path input" "must not contain '..' (got: $v)";; esac
+            case "$v" in
+              # `runtime_env_filename: .` reaches `chmod 600 "."` on the server and leaves the whole
+              # deploy directory at 0600, with the job still exiting 0; the next deploy then cannot
+              # enter it. The pre-widening dotfile pattern happened to exclude these.
+              *..*)       fail "path input" "must not contain '..' (got: $v)";;
+              . | ./)     fail "path input" "must name a file, not a directory (got: $v)";;
+              */ | */.)   fail "path input" "must not end in '/' or '/.' (got: $v)";;
+            esac
           done
           echo "All caller inputs passed validation."
 
@@ -258,9 +265,12 @@ jobs:
       - name: Check API health endpoint
         env:
           # This job runs on its own runner and never executes the deploy job's validation gate,
-          # so these go through env: rather than being interpolated into the script text. Before
-          # this change a single quote in health_url broke out of HEALTH_URL='...' and executed
-          # here; health_retries/health_interval were protected only by `type: number` coercion.
+          # so these go through env: rather than being interpolated into the script text.
+          # Scope, precisely: a single quote in health_url broke out of HEALTH_URL='...' and
+          # executed here only BEFORE any gate existed. Once the deploy job validates health_url,
+          # `needs: deploy` plus an if: with no status function means this job is skipped when the
+          # gate fails, so from then on this change is defence in depth, not a closed hole. It
+          # matters because the gate cannot reach another job if health_url is ever used elsewhere.
           MAX_RETRIES: ${{ inputs.health_retries }}
           HEALTH_INTERVAL: ${{ inputs.health_interval }}
           HEALTH_URL: ${{ inputs.health_url }}

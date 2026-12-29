@@ -74,10 +74,11 @@ jobs:
           TAG: ${{ steps.vars.outputs.tag }}
         run: |
           set -euo pipefail
-          # --verify -q + refs/tags/ so the value is resolved as a TAG NAME, not as a revision:
-          # a git-describe-shaped value (1.2.3-5-g<sha>) resolves to a commit and used to report
-          # exists=true for a tag that does not exist, silently skipping the release.
-          if git rev-parse --verify -q "refs/tags/$TAG" >/dev/null 2>&1; then
+          # show-ref, not rev-parse: `rev-parse --verify refs/tags/$TAG` still resolves a
+          # git-describe-shaped value (v1.2.3-5-g<sha>) to the commit it names, and returns 0 in a
+          # repository with no tags at all. That reported exists=true for a tag that does not exist
+          # and silently skipped the release. show-ref only ever looks the ref itself up.
+          if git show-ref --verify --quiet "refs/tags/$TAG"; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"

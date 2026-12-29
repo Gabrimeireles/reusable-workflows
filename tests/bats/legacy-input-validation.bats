@@ -248,3 +248,66 @@ release_gate_with() {
   run gate_with API_TAG ""
   [ "$status" -eq 1 ]
 }
+
+# ---------------------------------------------------------------------------
+# The "Check if tag exists" step had no test at all, which is why a broken version of it passed
+# the whole suite. It decides whether the release is created, so a false "exists" silently skips
+# the release instead of failing.
+
+exists_step() {
+  REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)"
+  command -v yq >/dev/null 2>&1 || skip "yq required"
+  yq eval '.jobs.release.steps[] | select(.id == "exists") | .run' \
+    "$REPO_ROOT/.github/workflows/github-release.yml"
+}
+
+# Runs the real step in a throwaway repo and echoes what it wrote to GITHUB_OUTPUT.
+run_exists() {
+  local tag="$1" make_tag="${2:-}" step out d
+  step="$(exists_step)"
+  d="$(mktemp -d)"
+  (
+    cd "$d" || exit 1
+    git init -q .
+    git -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
+    [ -n "$make_tag" ] && git -c user.email=t@t -c user.name=t tag -a "$make_tag" -m x --
+    GITHUB_OUTPUT="$d/out" TAG="$tag" bash -c "$step"
+  ) >/dev/null 2>&1
+  out="$(cat "$d/out" 2>/dev/null)"
+  rm -rf "$d"
+  printf '%s' "$out"
+}
+
+@test "exists step: reports false for a tag that is not there" {
+  run run_exists "v1.2.3"
+  [ "$output" = "exists=false" ]
+}
+
+@test "exists step: reports true for a tag that is there" {
+  run run_exists "v1.2.3" "v1.2.3"
+  [ "$output" = "exists=true" ]
+}
+
+@test "exists step: a git-describe-shaped tag is not mistaken for an existing tag" {
+  # `git rev-parse --verify refs/tags/v1.2.3-5-g<sha>` returns 0 in a repo with ZERO tags, because
+  # git resolves the -g<sha> suffix as a describe expression. That reported exists=true and
+  # skipped the release. Only `git show-ref --verify` looks the ref itself up.
+  REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)"
+  command -v yq >/dev/null 2>&1 || skip "yq required"
+  local d sha; d="$(mktemp -d)"
+  sha="$(cd "$d" && git init -q . && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m init && git rev-parse --short HEAD)"
+  rm -rf "$d"
+  run run_exists "v1.2.3-5-g$sha"
+  [ "$output" = "exists=false" ]
+}
+
+@test "gate: a path input naming a directory is refused (chmod 600 '.' would lock the deploy dir)" {
+  run gate_with RUNTIME_ENV_FILENAME "."
+  [ "$status" -eq 1 ]
+  run gate_with RUNTIME_ENV_FILENAME "./"
+  [ "$status" -eq 1 ]
+  run gate_with COMPOSE_ENV_FILE "env/"
+  [ "$status" -eq 1 ]
+  run gate_with COMPOSE_ENV_FILE "env/."
+  [ "$status" -eq 1 ]
+}
