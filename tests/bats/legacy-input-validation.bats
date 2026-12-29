@@ -11,6 +11,9 @@
 setup() {
   REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)"
   WF="$REPO_ROOT/.github/workflows/docker-deploy-ssh.yml"
+  # Without yq the extraction returns empty and every case fails with "gate step not found",
+  # which names the wrong cause. make test-bats only checks for bats, not yq.
+  command -v yq >/dev/null 2>&1 || { echo "yq is required by this suite (see scripts/bootstrap.sh)" >&2; return 1; }
   GATE="$(yq eval '.jobs.deploy.steps[] | select(.name == "Validate caller inputs") | .run' "$WF")"
   [ -n "$GATE" ] || { echo "gate step not found in $WF" >&2; return 1; }
 }
@@ -35,11 +38,13 @@ gate_with() {
   [ "$status" -eq 0 ]
 }
 
-@test "empty optional inputs are allowed (api_image/api_tag/health_url/deploy_path default to empty)" {
-  run gate_with API_TAG ""
-  [ "$status" -eq 0 ]
+@test "empty is allowed only for the inputs that are actually optional" {
+  # health_url is required: false, and the health-check job is gated on it being non-empty.
   run gate_with HEALTH_URL ""
   [ "$status" -eq 0 ]
+  # api_tag/api_image/deploy_path are required: true — see the dedicated case further down.
+  run gate_with API_TAG ""
+  [ "$status" -eq 1 ]
 }
 
 @test "api_tag: naive single-quote breakout is refused" {
@@ -113,15 +118,19 @@ gate_with() {
 setup_release_gate() {
   REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)"
   RELEASE_WF="$REPO_ROOT/.github/workflows/github-release.yml"
+  command -v yq >/dev/null 2>&1 || { echo "yq is required by this suite (see scripts/bootstrap.sh)" >&2; return 1; }
   RGATE="$(yq eval '.jobs.release.steps[] | select(.id == "vars") | .run' "$RELEASE_WF")"
   [ -n "$RGATE" ] || { echo "vars step not found in $RELEASE_WF" >&2; return 1; }
 }
 
 release_gate_with() {
   setup_release_gate
-  local tmp; tmp="$(mktemp -d)"
+  local tmp rc; tmp="$(mktemp -d)"
   # GITHUB_OUTPUT must exist; package.json is never read when release_version is set.
   GITHUB_OUTPUT="$tmp/out" RELEASE_VERSION="$1" bash -c "$RGATE"
+  rc=$?
+  rm -rf "$tmp"
+  return "$rc"
 }
 
 @test "release: plain semver is accepted" {
@@ -153,9 +162,12 @@ release_gate_with() {
 }
 
 @test "release: command substitution in the version is refused" {
+  # Deliberately no `[ ! -e PWN_REL ]` here: the value is passed as an environment variable and
+  # never evaluated by any shell, so the file could not appear even with the gate removed. That
+  # assertion reads as proof of non-execution and proves nothing. The execution evidence lives in
+  # the attack harness, not here; this case only pins the gate's verdict.
   run release_gate_with '1.0.0$(id>PWN_REL)'
   [ "$status" -eq 1 ]
-  [ ! -e PWN_REL ]
 }
 
 @test "release: backtick substitution in the version is refused" {
@@ -170,5 +182,69 @@ release_gate_with() {
 
 @test "release: a non-semver string is refused outright" {
   run release_gate_with "latest"
+  [ "$status" -eq 1 ]
+}
+
+# ---------------------------------------------------------------------------
+# The health-check job runs on its own runner and never executes the deploy job's gate. Before
+# this was fixed, HEALTH_URL='${{ inputs.health_url }}' let a single quote break out and execute
+# there, and health_retries/health_interval were protected only by `type: number` coercion.
+
+@test "health-check job passes its inputs through env:, not into the script text" {
+  REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)"
+  WF="$REPO_ROOT/.github/workflows/docker-deploy-ssh.yml"
+  command -v yq >/dev/null 2>&1 || skip "yq required"
+  run yq eval '.jobs.health-check.steps[0].run' "$WF"
+  [ "$status" -eq 0 ]
+  # No GitHub expression may survive inside this job's script text.
+  [[ "$output" != *'${{'* ]]
+  # And the values must arrive as env entries instead.
+  run yq eval '.jobs.health-check.steps[0].env | keys | .[]' "$WF"
+  [[ "$output" == *"HEALTH_URL"* ]]
+  [[ "$output" == *"MAX_RETRIES"* ]]
+  [[ "$output" == *"HEALTH_INTERVAL"* ]]
+}
+
+@test "health-check script survives a quote payload in health_url without executing it" {
+  REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)"
+  command -v yq >/dev/null 2>&1 || skip "yq required"
+  HC="$(yq eval '.jobs.health-check.steps[0].run' "$REPO_ROOT/.github/workflows/docker-deploy-ssh.yml")"
+  local tmp; tmp="$(mktemp -d)"
+  # A fake curl keeps the loop out of the network and records the URL it was handed.
+  printf '#!/usr/bin/env bash\nprintf "%%s" "${*: -1}" > %s/seen\nprintf "500"\n' "$tmp" > "$tmp/curl"
+  chmod +x "$tmp/curl"
+  run env PATH="$tmp:$PATH" MAX_RETRIES=1 HEALTH_INTERVAL=0 \
+    HEALTH_URL="https://x.test/'; id > $tmp/PWNED; echo '" bash -c "$HC"
+  [ ! -e "$tmp/PWNED" ]                       # the payload never ran
+  [ "$(cat "$tmp/seen")" = "https://x.test/'; id > $tmp/PWNED; echo '" ]  # curl got it as one opaque argument
+  rm -rf "$tmp"
+}
+
+@test "gate: service_name accepts an underscore (compose service names use them)" {
+  run gate_with SERVICE_NAME "web_api"
+  [ "$status" -eq 0 ]
+}
+
+@test "gate: env-file inputs accept a non-dot name and a subpath" {
+  run gate_with COMPOSE_ENV_FILE "production.env"
+  [ "$status" -eq 0 ]
+  run gate_with RUNTIME_ENV_FILENAME "env/homolog.env"
+  [ "$status" -eq 0 ]
+}
+
+@test "gate: '..' is refused in the env-file inputs too, not only in the path inputs" {
+  run gate_with COMPOSE_ENV_FILE "../../etc/passwd"
+  [ "$status" -eq 1 ]
+  run gate_with RUNTIME_ENV_FILENAME "a/../../b.env"
+  [ "$status" -eq 1 ]
+}
+
+@test "gate: the three required:true inputs are refused when empty" {
+  # GitHub accepts an empty string for a required input, so the gate is where that is enforced.
+  run gate_with DEPLOY_PATH ""
+  [ "$status" -eq 1 ]
+  run gate_with API_IMAGE ""
+  [ "$status" -eq 1 ]
+  run gate_with API_TAG ""
   [ "$status" -eq 1 ]
 }

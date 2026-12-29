@@ -70,8 +70,14 @@ jobs:
       - name: Check if tag exists
         id: exists
         shell: bash
+        env:
+          TAG: ${{ steps.vars.outputs.tag }}
         run: |
-          if git rev-parse "${{ steps.vars.outputs.tag }}" >/dev/null 2>&1; then
+          set -euo pipefail
+          # --verify -q + refs/tags/ so the value is resolved as a TAG NAME, not as a revision:
+          # a git-describe-shaped value (1.2.3-5-g<sha>) resolves to a commit and used to report
+          # exists=true for a tag that does not exist, silently skipping the release.
+          if git rev-parse --verify -q "refs/tags/$TAG" >/dev/null 2>&1; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
@@ -80,19 +86,25 @@ jobs:
       - name: Create tag
         if: steps.exists.outputs.exists != 'true'
         shell: bash
+        env:
+          TAG: ${{ steps.vars.outputs.tag }}
         run: |
+          set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a "${{ steps.vars.outputs.tag }}" -m "Release ${{ steps.vars.outputs.tag }}"
-          git push origin "${{ steps.vars.outputs.tag }}"
+          # `--` so a tag name can never be read as an option, whatever the gate let through.
+          git tag -a "$TAG" -m "Release $TAG" --
+          git push origin -- "$TAG"
 
       - name: Create GitHub Release
         if: steps.exists.outputs.exists != 'true'
         id: create_release
         uses: actions/github-script@v9
+        env:
+          TAG: ${{ steps.vars.outputs.tag }}
         with:
           script: |
-            const tag = '${{ steps.vars.outputs.tag }}';
+            const tag = process.env.TAG;
             const release = await github.rest.repos.createRelease({
               owner: context.repo.owner,
               repo: context.repo.repo,
@@ -108,9 +120,11 @@ jobs:
         if: steps.exists.outputs.exists == 'true'
         id: existing_release
         uses: actions/github-script@v9
+        env:
+          TAG: ${{ steps.vars.outputs.tag }}
         with:
           script: |
-            const tag = '${{ steps.vars.outputs.tag }}';
+            const tag = process.env.TAG;
             const release = await github.rest.repos.getReleaseByTag({
               owner: context.repo.owner,
               repo: context.repo.repo,
@@ -120,15 +134,20 @@ jobs:
 
       - name: Summary
         shell: bash
+        env:
+          TAG: ${{ steps.vars.outputs.tag }}
+          VERSION: ${{ steps.vars.outputs.version }}
+          CREATED_URL: ${{ steps.create_release.outputs.url }}
+          EXISTING_URL: ${{ steps.existing_release.outputs.url }}
         run: |
-          URL='${{ steps.create_release.outputs.url }}'
+          URL="$CREATED_URL"
           if [ -z "$URL" ]; then
-            URL='${{ steps.existing_release.outputs.url }}'
+            URL="$EXISTING_URL"
           fi
           {
             echo "## Release"
-            echo "- Version: ${{ steps.vars.outputs.version }}"
-            echo "- Tag: ${{ steps.vars.outputs.tag }}"
+            echo "- Version: $VERSION"
+            echo "- Tag: $TAG"
             echo "- URL: $URL"
           } >> "$GITHUB_STEP_SUMMARY"
 
