@@ -55,8 +55,12 @@ jobs:
           # VERSION reaches `git rev-parse "<tag>"`, `git tag -a "<tag>"` and a github-script body as
           # interpolated text, so an unconstrained value is command execution in a contents:write job.
           # It is caller-supplied either way: inputs.release_version, or package.json's version field.
-          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][A-Za-z0-9.-]+)?$ ]]; then
-            echo "::error::release version must be semver (got: $VERSION)"
+          # Prerelease and build metadata are separate optional suffixes and can both be present
+          # (1.2.3-rc.1+build.5). A single ([-+]...)? group rejects that, which is valid semver.
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?(\+[A-Za-z0-9.-]+)?$ ]]; then
+            # Scrubbed: echoing the raw value would let a newline in it emit its own ::workflow
+            # commands into the log before this step fails.
+            echo "::error::release version must be semver (got: ${VERSION//[^A-Za-z0-9.+_-]/?})"
             exit 1
           fi
           TAG="v$VERSION"

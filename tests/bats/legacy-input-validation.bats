@@ -136,6 +136,22 @@ release_gate_with() {
   [ "$status" -eq 0 ]
 }
 
+@test "release: semver with BOTH prerelease and build metadata is accepted" {
+  # Regressão: a primeira versão deste portão usava ([-+]…)? — um sufixo só — e recusava
+  # estes dois, que são semver válido e que o código anterior ao portão aceitava.
+  run release_gate_with "1.2.3-rc.1+build.5"
+  [ "$status" -eq 0 ]
+  run release_gate_with "1.0.0-beta+exp.sha.5114f85"
+  [ "$status" -eq 0 ]
+}
+
+@test "release: the error message cannot emit workflow commands" {
+  # `echo "::error::… (got: $VERSION)"` com newline no valor emitiria ::… próprio no log.
+  run release_gate_with "$(printf '1.0.0\n::set-output name=x::y\n')"
+  [ "$status" -eq 1 ]
+  [[ "$output" != *"::set-output"* ]]
+}
+
 @test "release: command substitution in the version is refused" {
   run release_gate_with '1.0.0$(id>PWN_REL)'
   [ "$status" -eq 1 ]
