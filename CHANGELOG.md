@@ -5,10 +5,21 @@ All notable changes to this repository are documented here. Format loosely follo
 [`docs/adr/0004-versioning-strategy.md`](docs/adr/0004-versioning-strategy.md) for the
 versioning and tagging policy.
 
-## [Unreleased] — platform maturity (iteration 2)
+## [Unreleased]
 
-Still pre-`v1.0.0` — see `specs/002-platform-maturity/` for the full critical analysis (done
-before any code changed, per explicit instruction) and spec/plan/tasks/analysis trail.
+Nothing yet.
+
+## [v1.1.0] — 2026-12-29
+
+Security hardening of the three legacy reusable workflows, supply-chain pinning, and the tooling
+script added since `v1.0.0`. Seven commits; no input, secret or output of any workflow changed.
+
+**Correction to this file's history:** the section below was headed "[Unreleased] — platform
+maturity (iteration 2)" and said "Still pre-`v1.0.0`". That was wrong on both counts: `v1.0.0` was
+tagged on 2026-08-02 at `b4f4a7d`, and everything iteration 2 added — `ci-cd.yml`, the plugin
+system, the lifecycle hooks, `release.yml`, the release manifest — is inside that tag. Verified by
+reading the files out of `v1.0.0^{tree}`. The entries are kept verbatim below under the release
+that actually shipped them, rather than rewritten.
 
 ### Security
 - The three legacy reusable workflows interpolated caller inputs straight into `run:` blocks, which
@@ -42,6 +53,19 @@ before any code changed, per explicit instruction) and spec/plan/tasks/analysis 
   cannot reach the `docker://` digest or the `services:` image; those are manual.
 
 ### Added
+- `scripts/sync-secrets.sh`: propagates shared secrets across the consumer repositories, with
+  `--dry-run` that invokes no `gh`. `scripts/sync-secrets.repos` is gitignored on purpose — the
+  real target list is a local artefact, so adding a project needs no commit here.
+
+### Changed
+- `dependabot.yml` lists `/.github/actions/*` alongside `/`.
+
+## [v1.0.0] — 2026-08-02 — platform maturity (iteration 2)
+
+See `specs/002-platform-maturity/` for the full critical analysis (done before any code changed,
+per explicit instruction) and spec/plan/tasks/analysis trail.
+
+### Added
 - `ci-cd.yml`: the new recommended entry point — a build matrix over the config's `images` list
   (adding an image is now a config-only change) with artifact-based fan-in, feeding
   `deploy-stack.yml`. `docker-build.yml`/`deploy-stack.yml` remain independently callable.
@@ -73,7 +97,7 @@ before any code changed, per explicit instruction) and spec/plan/tasks/analysis 
 - `docker-build.yml` gains `artifact_id`, `pre_build_command`, `post_build_command` inputs (all
   optional, default off) for matrix/hook support — standalone callers unaffected.
 
-## [Unreleased] — reusable CI/CD platform rewrite (iteration 1)
+## [v1.0.0] — 2026-08-02 — reusable CI/CD platform rewrite (iteration 1)
 
 ### Added
 - `deploy-stack.yml`, `release.yml`, `validate-caller.yml`, `ci.yml` reusable workflows.
